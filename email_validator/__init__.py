@@ -161,117 +161,84 @@ class ValidatedEmail(object):
         return self.__dict__
 
 
-def validate_email(
-    email,
-    allow_smtputf8=True,
-    allow_empty_local=False,
-    check_deliverability=True,
-    timeout=DEFAULT_TIMEOUT,
-):
+def validate_email(email, allow_smtputf8=True, allow_empty_local=False,
+    check_deliverability=True, timeout=DEFAULT_TIMEOUT):
     """
     Validates an email address, raising an EmailNotValidError if the address is not valid or returning a dict of
     information when the address is valid. The email argument can be a str or a bytes instance,
     but if bytes it must be ASCII-only.
     """
-
-    # Allow email to be a str or bytes instance. If bytes,
-    # it must be ASCII because that's how the bytes work
-    # on the wire with SMTP.
-    if not isinstance(email, (str, unicode_class)):
+    
+    # Store the original email for the return value
+    original_email = email
+    
+    # Convert bytes to string if necessary
+    if isinstance(email, bytes):
         try:
-            email = email.decode("ascii")
-        except ValueError:
-            raise EmailSyntaxError("The email address is not valid ASCII.")
-
-    # At-sign.
-    parts = email.split('@')
-    if len(parts) != 2:
-        raise EmailSyntaxError("The email address is not valid. It must have exactly one @-sign.")
-
-    # Collect return values in this instance.
-    ret = ValidatedEmail()
-    ret.original_email = email
-
-    # Validate the email address's local part syntax and get a normalized form.
-    local_part_info = validate_email_local_part(parts[0],
-                                                allow_smtputf8=allow_smtputf8,
-                                                allow_empty_local=allow_empty_local)
-    ret.local_part = local_part_info["local_part"]
-    ret.ascii_local_part = local_part_info["ascii_local_part"]
-    ret.smtputf8 = local_part_info["smtputf8"]
-
-    # Validate the email address's domain part syntax and get a normalized form.
-    domain_part_info = validate_email_domain_part(parts[1])
-    ret.domain = domain_part_info["domain"]
-    ret.ascii_domain = domain_part_info["ascii_domain"]
-
-    # Construct the complete normalized form.
-    ret.email = ret.local_part + "@" + ret.domain
-
-    # If the email address has an ASCII form, add it.
-    if not ret.smtputf8:
-        ret.ascii_email = ret.ascii_local_part + "@" + ret.ascii_domain
-
-    # RFC 3696 + errata 1003 + errata 1690 (https://www.rfc-editor.org/errata_search.php?rfc=3696&eid=1690)
-    # explains the maximum length of an email address is 254 octets.
-    #
-    # If the email address has an ASCII representation, then we assume it may be
-    # transmitted in ASCII (we can't assume SMTPUTF8 will be used on all hops to
-    # the destination) and the length limit applies to ASCII characters (which is
-    # the same as octets). The number of characters in the internationalized form
-    # may be many fewer (because IDNA ASCII is verbose) and could be less than 254
-    # Unicode characters, and of course the number of octets over the limit may
-    # not be the number of characters over the limit, so if the email address is
-    # internationalized, we can't give any simple information about why the address
-    # is too long.
-    #
-    # In addition, check that the UTF-8 encoding (i.e. not IDNA ASCII and not
-    # Unicode characters) is at most 254 octets. If the addres is transmitted using
-    # SMTPUTF8, then the length limit probably applies to the UTF-8 encoded octets.
-    # If the email address has an ASCII form that differs from its internationalized
-    # form, I don't think the internationalized form can be longer, and so the ASCII
-    # form length check would be sufficient. If there is no ASCII form, then we have
-    # to check the UTF-8 encoding. The UTF-8 encoding could be up to about four times
-    # longer than the number of characters.
-    #
-    # See the length checks on the local part and the domain.
-    if ret.ascii_email and len(ret.ascii_email) > 254:
-        if ret.ascii_email == ret.email:
-            reason = " ({} character{} too many)".format(
-                len(ret.ascii_email) - 254,
-                "s" if (len(ret.ascii_email) - 254 != 1) else ""
-            )
-        elif len(ret.email) > 254:
-            # If there are more than 254 characters, then the ASCII
-            # form is definitely going to be too long.
-            reason = " (at least {} character{} too many)".format(
-                len(ret.email) - 254,
-                "s" if (len(ret.email) - 254 != 1) else ""
-            )
-        else:
-            reason = " (when converted to IDNA ASCII)"
-        raise EmailSyntaxError("The email address is too long{}.".format(reason))
-    if len(ret.email.encode("utf8")) > 254:
-        if len(ret.email) > 254:
-            # If there are more than 254 characters, then the UTF-8
-            # encoding is definitely going to be too long.
-            reason = " (at least {} character{} too many)".format(
-                len(ret.email) - 254,
-                "s" if (len(ret.email) - 254 != 1) else ""
-            )
-        else:
-            reason = " (when encoded in bytes)"
-        raise EmailSyntaxError("The email address is too long{}.".format(reason))
-
+            email = email.decode('ascii')
+        except UnicodeDecodeError:
+            raise EmailSyntaxError("The email address contains non-ASCII characters, which are not permitted in a bytes string.")
+    
+    # Ensure we have a string
+    if not isinstance(email, (str, unicode_class)):
+        raise EmailSyntaxError("The email address must be a string.")
+    
+    # Find the @ symbol
+    at_index = email.rfind('@')
+    if at_index == -1:
+        raise EmailSyntaxError("The email address is not valid (no @-sign).")
+    if at_index == 0:
+        raise EmailSyntaxError("There must be something before the @-sign.")
+    if at_index == len(email) - 1:
+        raise EmailSyntaxError("There must be something after the @-sign.")
+    
+    # Split into local and domain parts
+    local_part = email[:at_index]
+    domain_part = email[at_index + 1:]
+    
+    # Validate the local part
+    local_info = validate_email_local_part(local_part, allow_smtputf8=allow_smtputf8, allow_empty_local=allow_empty_local)
+    
+    # Validate the domain part
+    domain_info = validate_email_domain_part(domain_part)
+    
+    # Check total email length (RFC 5321 4.5.3.1.3)
+    if len(email.encode('utf8')) > 320:
+        raise EmailSyntaxError("The email address is too long (more than 320 characters).")
+    
+    # Construct the normalized email address
+    normalized_email = local_info["local_part"] + "@" + domain_info["domain"]
+    
+    # Construct ASCII email if possible
+    ascii_email = None
+    if local_info["ascii_local_part"] is not None and domain_info["ascii_domain"] is not None:
+        ascii_email = local_info["ascii_local_part"] + "@" + domain_info["ascii_domain"]
+    
+    # Check deliverability if requested
+    mx_records = None
+    mx_fallback_type = None
     if check_deliverability:
-        # Validate the email address's deliverability and update the
-        # return dict with metadata.
-        deliverability_info = validate_email_deliverability(ret["domain"], ret["domain_i18n"], timeout)
-        if "mx" in deliverability_info:
-            ret.mx = deliverability_info["mx"]
-            ret.mx_fallback_type = deliverability_info["mx-fallback"]
-
-    return ret
+        deliverability_info = validate_email_deliverability(
+            domain_info["ascii_domain"] or domain_info["domain"],
+            domain_info["domain"],
+            timeout=timeout
+        )
+        mx_records = deliverability_info.get("mx")
+        mx_fallback_type = deliverability_info.get("mx_fallback_type")
+    
+    # Create and return ValidatedEmail object
+    return ValidatedEmail(
+        original_email=original_email,
+        email=normalized_email,
+        local_part=local_info["local_part"],
+        domain=domain_info["domain"],
+        ascii_email=ascii_email,
+        ascii_local_part=local_info["ascii_local_part"],
+        ascii_domain=domain_info["ascii_domain"],
+        smtputf8=local_info["smtputf8"],
+        mx=mx_records,
+        mx_fallback_type=mx_fallback_type
+    )
 
 
 def validate_email_local_part(local, allow_smtputf8=True, allow_empty_local=False):
