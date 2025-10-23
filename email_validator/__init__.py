@@ -523,14 +523,6 @@ def main():
     if len(sys.argv) == 1:
         # Read lines for STDIN and validate the email address on each line.
         allow_smtputf8 = True
-        for line in sys.stdin:
-            try:
-                email = line.strip()
-                if sys.version_info < (3,):
-                    email = email.decode("utf8")  # assume utf8 in input
-                validate_email(email, allow_smtputf8=allow_smtputf8)
-            except EmailNotValidError as e:
-                print(email, e)
     else:
         # Validate the email address passed on the command line.
         email = sys.argv[1]
