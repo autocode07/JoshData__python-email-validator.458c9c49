@@ -386,18 +386,6 @@ def validate_email_domain_part(domain):
             raise EmailSyntaxError("The email address is too long after the @-sign.")
         raise EmailSyntaxError("The domain name %s contains invalid characters (%s)." % (domain, str(e)))
 
-    # We may have been given an IDNA ASCII domain to begin with. Check
-    # that the domain actually conforms to IDNA. It could look like IDNA
-    # but not be actual IDNA. For ASCII-only domains, the conversion out
-    # of IDNA just gives the same thing back.
-    #
-    # This gives us the canonical internationalized form of the domain,
-    # which we should use in all error messages.
-    try:
-        domain_i18n = idna.decode(ascii_domain.encode('ascii'))
-    except idna.IDNAError as e:
-        raise EmailSyntaxError("The domain name %s is not valid IDNA (%s)." % (ascii_domain, str(e)))
-
     # RFC 5321 4.5.3.1.2
     # We're checking the number of bytes (octets) here, which can be much
     # higher than the number of characters in internationalized domains,
