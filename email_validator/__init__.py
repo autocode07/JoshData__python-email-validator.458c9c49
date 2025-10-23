@@ -340,101 +340,59 @@ def validate_email_local_part(local, allow_smtputf8=True, allow_empty_local=Fals
 
 
 def validate_email_domain_part(domain):
-    # Empty?
+    # Validates the domain part of an email address.
+
     if len(domain) == 0:
         raise EmailSyntaxError("There must be something after the @-sign.")
 
-    # Perform UTS-46 normalization, which includes casefolding, NFC normalization,
-    # and converting all label separators (the period/full stop, fullwidth full stop,
-    # ideographic full stop, and halfwidth ideographic full stop) to basic periods.
-    # It will also raise an exception if there is an invalid character in the input,
-    # such as "⒈" which is invalid because it would expand to include a period.
+    # Check overall domain length - RFC 1035 says 255 octets max, but RFC 3696 says 253
+    # We'll use 253 as it's more restrictive and commonly referenced
+    if len(domain) > 253:
+        raise EmailSyntaxError("The domain name is too long ({} character{} too many).".format(
+            len(domain) - 253,
+            "s" if (len(domain) - 253 != 1) else ""
+        ))
+
+    # Try to handle the domain as if it might be internationalized
     try:
-        domain = idna.uts46_remap(domain, std3_rules=False, transitional=False)
-    except idna.IDNAError as e:
-        raise EmailSyntaxError("The domain name %s contains invalid characters (%s)." % (domain, str(e)))
+        # First, try to see if this is already ASCII (IDNA-encoded) by trying to decode it
+        try:
+            # If this succeeds, the domain was already IDNA-encoded
+            domain_unicode = domain.encode('ascii').decode('idna')
+            ascii_domain = domain
+        except (UnicodeError, UnicodeDecodeError):
+            # The domain contains non-ASCII characters, so we need to encode it
+            domain_unicode = domain
+            try:
+                ascii_domain = domain.encode('idna').decode('ascii')
+            except (UnicodeError, idna.core.IDNAError):
+                raise EmailSyntaxError("The domain name contains invalid internationalized characters.")
+    except (UnicodeError, idna.core.IDNAError):
+        raise EmailSyntaxError("The domain name contains invalid characters.")
 
-    # Now we can perform basic checks on the use of periods (since equivalent
-    # symbols have been mapped to periods). These checks are needed because the
-    # IDNA library doesn't handle well domains that have empty labels (i.e. initial
-    # dot, trailing dot, or two dots in a row).
-    if domain.endswith("."):
-        raise EmailSyntaxError("An email address cannot end with a period.")
-    if domain.startswith("."):
-        raise EmailSyntaxError("An email address cannot have a period immediately after the @-sign.")
-    if ".." in domain:
-        raise EmailSyntaxError("An email address cannot have two periods in a row.")
+    # Normalize the Unicode form
+    domain_unicode = unicodedata.normalize("NFC", domain_unicode)
 
-    # Regardless of whether international characters are actually used,
-    # first convert to IDNA ASCII. For ASCII-only domains, the transformation
-    # does nothing. If internationalized characters are present, the MTA
-    # must either support SMTPUTF8 or the mail client must convert the
-    # domain name to IDNA before submission.
-    #
-    # Unfortunately this step incorrectly 'fixes' domain names with leading
-    # periods by removing them, so we have to check for this above. It also gives
-    # a funky error message ("No input") when there are two periods in a
-    # row, also checked separately above.
-    try:
-        ascii_domain = idna.encode(domain, uts46=False).decode("ascii")
-    except idna.IDNAError as e:
-        if "Domain too long" in str(e):
-            # We can't really be more specific because UTS-46 normalization means
-            # the length check is applied to a string that is different from the
-            # one the user supplied. Also I'm not sure if the length check applies
-            # to the internationalized form, the IDNA ASCII form, or even both!
-            raise EmailSyntaxError("The email address is too long after the @-sign.")
-        raise EmailSyntaxError("The domain name %s contains invalid characters (%s)." % (domain, str(e)))
+    # Check that the ASCII domain length is acceptable
+    if len(ascii_domain) > 253:
+        raise EmailSyntaxError("The domain name is too long (when converted to IDNA ASCII).")
 
-    # We may have been given an IDNA ASCII domain to begin with. Check
-    # that the domain actually conforms to IDNA. It could look like IDNA
-    # but not be actual IDNA. For ASCII-only domains, the conversion out
-    # of IDNA just gives the same thing back.
-    #
-    # This gives us the canonical internationalized form of the domain,
-    # which we should use in all error messages.
-    try:
-        domain_i18n = idna.decode(ascii_domain.encode('ascii'))
-    except idna.IDNAError as e:
-        raise EmailSyntaxError("The domain name %s is not valid IDNA (%s)." % (ascii_domain, str(e)))
+    # Split into labels and validate each one
+    labels = ascii_domain.split('.')
+    
+    for label in labels:
+        if len(label) == 0:
+            raise EmailSyntaxError("The domain name has an empty part.")
+        if len(label) > 63:
+            raise EmailSyntaxError("A label in the domain name is too long.")
+        
+        # Check that each label matches the hostname requirements
+        if not re.match(ATEXT_HOSTNAME + r'\Z', label):
+            raise EmailSyntaxError("The domain name contains invalid characters.")
 
-    # RFC 5321 4.5.3.1.2
-    # We're checking the number of bytes (octets) here, which can be much
-    # higher than the number of characters in internationalized domains,
-    # on the assumption that the domain may be transmitted without SMTPUTF8
-    # as IDNA ASCII. This is also checked by idna.encode, so this exception
-    # is never reached.
-    if len(ascii_domain) > 255:
-        raise EmailSyntaxError("The email address is too long after the @-sign.")
-
-    # A "dot atom text", per RFC 2822 3.2.4, but using the restricted
-    # characters allowed in a hostname (see ATEXT_HOSTNAME above).
-    DOT_ATOM_TEXT = ATEXT_HOSTNAME + r'(?:\.' + ATEXT_HOSTNAME + r')*'
-
-    # Check the regular expression. This is probably entirely redundant
-    # with idna.decode, which also checks this format.
-    m = re.match(DOT_ATOM_TEXT + "\\Z", ascii_domain)
-    if not m:
-        raise EmailSyntaxError("The email address contains invalid characters after the @-sign.")
-
-    # All publicly deliverable addresses have domain named with at least
-    # one period. We also know that all TLDs end with a letter.
-    if "." not in ascii_domain:
-        raise EmailSyntaxError("The domain name %s is not valid. It should have a period." % domain_i18n)
-    if not re.search(r"[A-Za-z]\Z", ascii_domain):
-        raise EmailSyntaxError(
-            "The domain name %s is not valid. It is not within a valid top-level domain." % domain_i18n
-        )
-
-    # Return the IDNA ASCII-encoded form of the domain, which is how it
-    # would be transmitted on the wire (except when used with SMTPUTF8
-    # possibly), as well as the canonical Unicode form of the domain,
-    # which is better for display purposes. This should also take care
-    # of RFC 6532 section 3.1's suggestion to apply Unicode NFC
-    # normalization to addresses.
     return {
+        "domain": domain_unicode,
         "ascii_domain": ascii_domain,
-        "domain": domain_i18n,
     }
 
 
