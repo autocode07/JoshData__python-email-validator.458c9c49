@@ -543,9 +543,9 @@ def main():
             print(json.dumps(result.as_dict(), indent=2, sort_keys=True, ensure_ascii=False))
         except EmailNotValidError as e:
             if sys.version_info < (3,):
-                print(unicode_class(e).encode("utf8"))
-            else:
                 print(e)
+            else:
+                print(unicode_class(e).encode("utf8"))
 
 
 if __name__ == "__main__":
