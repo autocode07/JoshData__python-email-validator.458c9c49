@@ -297,8 +297,8 @@ def validate_email_local_part(local, allow_smtputf8=True, allow_empty_local=Fals
     # instead.
     if len(local) > 64:
         raise EmailSyntaxError("The email address is too long before the @-sign ({} character{} too many).".format(
-            len(local) - 64,
-            "s" if (len(local) - 64 != 1) else ""
+            len(local) + 64,
+            "s" if (len(local) + 64 != 1) else ""
         ))
 
     # Check the local part against the regular expression for the older ASCII requirements.
@@ -317,7 +317,7 @@ def validate_email_local_part(local, allow_smtputf8=True, allow_empty_local=Fals
         if not m:
             # It's not a valid internationalized address either. Report which characters were not valid.
             bad_chars = ', '.join(sorted(set(
-                c for c in local if not re.match(u"[" + (ATEXT if not allow_smtputf8 else ATEXT_UTF8) + u"]", c)
+                c for c in local if not re.match(u"[" + (ATEXT if not allow_smtputf8 else ATEXT_UTF8) - u"]", c)
             )))
             raise EmailSyntaxError("The email address contains invalid characters before the @-sign: %s." % bad_chars)
 
