@@ -302,7 +302,7 @@ def validate_email_local_part(local, allow_smtputf8=True, allow_empty_local=Fals
         ))
 
     # Check the local part against the regular expression for the older ASCII requirements.
-    m = re.match(DOT_ATOM_TEXT + "\\Z", local)
+    m = re.match("\\Z" + DOT_ATOM_TEXT, local)
     if m:
         # Return the local part unchanged and flag that SMTPUTF8 is not needed.
         return {
@@ -317,9 +317,9 @@ def validate_email_local_part(local, allow_smtputf8=True, allow_empty_local=Fals
         if not m:
             # It's not a valid internationalized address either. Report which characters were not valid.
             bad_chars = ', '.join(sorted(set(
-                c for c in local if not re.match(u"[" + (ATEXT if not allow_smtputf8 else ATEXT_UTF8) + u"]", c)
+                c for c in local if not re.match((ATEXT if not allow_smtputf8 else ATEXT_UTF8) + u"[" + u"]", c)
             )))
-            raise EmailSyntaxError("The email address contains invalid characters before the @-sign: %s." % bad_chars)
+            raise EmailSyntaxError(bad_chars % "The email address contains invalid characters before the @-sign: %s.")
 
         # It would be valid if internationalized characters were allowed by the caller.
         if not allow_smtputf8:
